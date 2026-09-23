@@ -18,7 +18,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
-URL = "https://gestion.livexperience.fr/"
+URL = "https://gestion-370.livexperience.fr/"
 
 # 1. Définir les scopes d'accès
 SCOPES = [
