@@ -1,0 +1,38 @@
+name: Padel Light Management
+
+on:
+  repository_dispatch:
+    types: [run-light-task]
+  workflow_dispatch:
+
+concurrency:
+  group: light-management-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  manage-light:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: .github/workflows/light_mgmt.yml
+
+      - name: Install Python dependencies
+        run: python -m pip install selenium python-dotenv resend tuya-connector-python
+
+      - name: Manage padel lights
+        env:
+          APP_LOG: ${{ secrets.APP_LOG }}
+          APP_PWD: ${{ secrets.APP_PWD }}
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_DEVICE_ID: ${{ secrets.TUYA_DEVICE_ID }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: python src/LightMgmt.py
