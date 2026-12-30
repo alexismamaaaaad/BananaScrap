@@ -7,8 +7,10 @@ from zoneinfo import ZoneInfo
 from src.LightMgmt import (
     Booking,
     LightDecision,
+    _build_driver,
     _load_environment,
     _apply_light_decision,
+    _wait_for_stable_calendar,
     bookings_from_calendar_layout,
     decide_light_action,
     send_light_transition_email,
@@ -101,6 +103,40 @@ class LightDecisionTests(unittest.TestCase):
 
 
 class CalendarLayoutTests(unittest.TestCase):
+    def test_waits_until_calendar_heading_matches_requested_date(self) -> None:
+        labels = [
+            {"time": "06:00", "y": 10},
+            {"time": "07:00", "y": 20},
+        ]
+        stale_layout = {
+            "heading": "mercredi 30 décembre 2026",
+            "labels": labels,
+            "events": [],
+        }
+        requested_layout = {
+            "heading": "jeudi 31 décembre 2026",
+            "labels": labels,
+            "events": [],
+        }
+        driver = Mock()
+
+        with (
+            patch(
+                "src.LightMgmt._read_calendar_layout",
+                side_effect=[
+                    stale_layout,
+                    requested_layout,
+                    requested_layout,
+                    requested_layout,
+                ],
+            ),
+            patch("src.LightMgmt.time.monotonic", side_effect=iter(range(100))),
+            patch("src.LightMgmt.time.sleep"),
+        ):
+            layout = _wait_for_stable_calendar(driver, date(2026, 12, 31))
+
+        self.assertEqual(layout["heading"], requested_layout["heading"])
+
     def test_converts_event_geometry_to_booking_times(self) -> None:
         bookings = bookings_from_calendar_layout(
             date(2026, 12, 30),
@@ -118,6 +154,18 @@ class CalendarLayoutTests(unittest.TestCase):
         self.assertEqual(
             [(item.start.hour, item.start.minute, item.end.hour, item.end.minute) for item in bookings],
             [(13, 30, 15, 0), (11, 0, 12, 0)],
+        )
+
+
+class BrowserSetupTests(unittest.TestCase):
+    @patch("src.LightMgmt.webdriver.Chrome")
+    def test_sets_browser_timezone_to_paris(self, chrome: Mock) -> None:
+        driver = _build_driver()
+
+        self.assertIs(driver, chrome.return_value)
+        driver.execute_cdp_cmd.assert_called_once_with(
+            "Emulation.setTimezoneOverride",
+            {"timezoneId": "Europe/Paris"},
         )
 
 

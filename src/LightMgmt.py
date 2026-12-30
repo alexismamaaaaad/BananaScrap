@@ -280,14 +280,22 @@ def _read_calendar_layout(driver: webdriver.Chrome) -> dict[str, Any]:
     )
 
 
-def _wait_for_stable_calendar(driver: webdriver.Chrome) -> dict[str, Any]:
+def _wait_for_stable_calendar(
+    driver: webdriver.Chrome,
+    expected_date: date,
+) -> dict[str, Any]:
     deadline = time.monotonic() + 15
     previous_layout = None
     stable_reads = 0
+    last_heading = ""
 
     while time.monotonic() < deadline:
         layout = _read_calendar_layout(driver)
-        if layout["heading"] and len(layout["labels"]) >= 2:
+        last_heading = layout["heading"]
+        if (
+            _heading_matches_date(last_heading, expected_date)
+            and len(layout["labels"]) >= 2
+        ):
             if layout == previous_layout:
                 stable_reads += 1
                 if stable_reads >= 2:
@@ -295,9 +303,15 @@ def _wait_for_stable_calendar(driver: webdriver.Chrome) -> dict[str, Any]:
             else:
                 stable_reads = 0
                 previous_layout = layout
+        else:
+            previous_layout = None
+            stable_reads = 0
         time.sleep(0.25)
 
-    raise TimeoutError("Le calendrier n'est pas devenu stable.")
+    raise TimeoutError(
+        f"Le calendrier n'a pas affiché la date attendue "
+        f"{expected_date:%d/%m/%Y} (dernier titre : {last_heading!r})."
+    )
 
 
 def _wait_for_calendar_request(
@@ -308,12 +322,7 @@ def _wait_for_calendar_request(
     WebDriverWait(driver, 30).until(
         lambda current_driver: _calendar_request_count(current_driver) > previous_count
     )
-    layout = _wait_for_stable_calendar(driver)
-    if not _heading_matches_date(layout["heading"], expected_date):
-        raise RuntimeError(
-            f"Le calendrier affiche une date inattendue : {layout['heading']!r}."
-        )
-    return layout
+    return _wait_for_stable_calendar(driver, expected_date)
 
 
 def _load_previous_day(
@@ -339,7 +348,12 @@ def _build_driver() -> webdriver.Chrome:
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--disable-gpu")
     options.add_argument("--window-size=1920,1080")
-    return webdriver.Chrome(options=options)
+    driver = webdriver.Chrome(options=options)
+    driver.execute_cdp_cmd(
+        "Emulation.setTimezoneOverride",
+        {"timezoneId": LOCAL_TIMEZONE.key},
+    )
+    return driver
 
 
 def _login_and_load_today(
