@@ -514,10 +514,12 @@ def save_daily_stats_html(stats_row: list[str]) -> None:
 def count_slots_by_resource_id(driver: webdriver.Chrome):
     print("📊 Comptage des créneaux dans le planning...")
     counts = {"DOUBLE 1": 0, "DOUBLE 2": 0, "Simple": 0}
-    events = driver.find_elements(By.CSS_SELECTOR, ".fc-time-grid-event")
+    events = driver.find_elements(
+        By.CSS_SELECTOR, ".fc-time-grid-event, .fc-timegrid-event"
+    )
 
     if not events:
-        print("ℹ️ Aucun événement trouvé dans .fc-time-grid-event")
+        print("ℹ️ Aucun événement trouvé dans le planning")
         return counts
 
     headers = []
@@ -705,8 +707,8 @@ def main() -> None:
         try:
             wait_for_element(
                 driver,
-                By.XPATH,
-                "//*[contains(normalize-space(.), 'DOUBLE 1')]",
+                By.CSS_SELECTOR,
+                ".fc",
                 timeout=10,
             )
             slot_counts = count_slots_by_resource_id(driver)
