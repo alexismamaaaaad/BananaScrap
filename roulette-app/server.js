@@ -285,7 +285,7 @@ function buildResultEmail(result) {
 }
 
 function readResendApiKey(workspaceDirectory = WORKSPACE_DIRECTORY) {
-  const envPath = path.join(workspaceDirectory, "src", ".env");
+  const envPath = path.join(workspaceDirectory, ".env");
   let contents;
   try {
     contents = fs.readFileSync(envPath, "utf8");
@@ -317,7 +317,7 @@ async function sendResultEmail(result) {
     readResendApiKey();
   if (!apiKey) {
     throw new Error(
-      "RESEND_API_KEY est absente de l’environnement et de src/.env.",
+      "RESEND_API_KEY est absente de l’environnement et de .env.",
     );
   }
 
@@ -359,23 +359,38 @@ function createServer({
     ["/styles.css", [path.join(publicDirectory, "styles.css"), "text/css; charset=utf-8"]],
     [
       "/assets/LogoBananaPadel.png",
-      [path.join(workspaceDirectory, "img", "LogoBananaPadel.png"), "image/png"],
+      [
+        path.join(workspaceDirectory, "assets", "images", "LogoBananaPadel.png"),
+        "image/png",
+      ],
     ],
     [
       "/fonts/JandaManateeSolid.ttf",
-      [path.join(workspaceDirectory, "fonts", "JandaManateeSolid.ttf"), "font/ttf"],
+      [
+        path.join(workspaceDirectory, "assets", "fonts", "JandaManateeSolid.ttf"),
+        "font/ttf",
+      ],
     ],
     [
       "/fonts/Montserrat-Regular.ttf",
-      [path.join(workspaceDirectory, "fonts", "Montserrat-Regular.ttf"), "font/ttf"],
+      [
+        path.join(workspaceDirectory, "assets", "fonts", "Montserrat-Regular.ttf"),
+        "font/ttf",
+      ],
     ],
     [
       "/fonts/Montserrat-SemiBold.ttf",
-      [path.join(workspaceDirectory, "fonts", "Montserrat-SemiBold.ttf"), "font/ttf"],
+      [
+        path.join(workspaceDirectory, "assets", "fonts", "Montserrat-SemiBold.ttf"),
+        "font/ttf",
+      ],
     ],
     [
       "/fonts/Montserrat-Bold.ttf",
-      [path.join(workspaceDirectory, "fonts", "Montserrat-Bold.ttf"), "font/ttf"],
+      [
+        path.join(workspaceDirectory, "assets", "fonts", "Montserrat-Bold.ttf"),
+        "font/ttf",
+      ],
     ],
   ]);
 

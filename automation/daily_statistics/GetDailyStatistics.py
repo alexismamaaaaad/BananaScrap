@@ -28,7 +28,9 @@ SCOPES = [
 
 SPREADSHEET_KEY = "1lxlpYSTBcErHX_40_t3ygcLFmLrMWKwS8SSgxCZSlRc"
 
-load_dotenv()
+PROJECT_DIRECTORY = Path(__file__).resolve().parent
+REPOSITORY_DIRECTORY = PROJECT_DIRECTORY.parents[1]
+load_dotenv(REPOSITORY_DIRECTORY / ".env")
 resend.api_key = os.getenv("RESEND_API_KEY")
 LOGIN = os.getenv("APP_LOG")
 PASSWORD = os.getenv("APP_PWD")
@@ -38,10 +40,9 @@ LOCAL_TIMEZONE = ZoneInfo("Europe/Paris")
 def local_now() -> datetime:
     return datetime.now(LOCAL_TIMEZONE)
 
-OUTPUT_XLSX_PATH = Path(__file__).resolve().parents[1] / "results" / "DailyStats.xlsx"
-OUTPUT_TEMPLATE_HTML_PATH = (
-    Path(__file__).resolve().parents[1] / "results" / "template_daily_result.html"
-)
+OUTPUT_DIRECTORY = PROJECT_DIRECTORY / "results"
+OUTPUT_XLSX_PATH = OUTPUT_DIRECTORY / "DailyStats.xlsx"
+OUTPUT_TEMPLATE_HTML_PATH = OUTPUT_DIRECTORY / "template_daily_result.html"
 
 STATS_HEADERS = [
     "Date yyyymmdd",
@@ -67,8 +68,9 @@ def get_gspread_client():
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive",
     ]
-    if os.path.exists("GoogleCloudCredentials.json"):
-        creds = Credentials.from_service_account_file("GoogleCloudCredentials.json", scopes=SCOPES)
+    credentials_path = PROJECT_DIRECTORY / "GoogleCloudCredentials.json"
+    if credentials_path.exists():
+        creds = Credentials.from_service_account_file(credentials_path, scopes=SCOPES)
     elif "GOOGLE_CREDENTIALS" in os.environ:
         creds_json = json.loads(os.environ["GOOGLE_CREDENTIALS"])
         creds = Credentials.from_service_account_info(creds_json, scopes=SCOPES)
@@ -87,7 +89,7 @@ def log_step(step_name: str):
 def capture_debug_artifacts(driver: webdriver.Chrome, prefix: str = "debug_error"):
     """Prend une capture d'écran et sauvegarde le HTML de la page actuelle."""
     try:
-        results_dir = Path(__file__).resolve().parents[1] / "results"
+        results_dir = OUTPUT_DIRECTORY
         results_dir.mkdir(exist_ok=True, parents=True)
 
         timestamp = datetime.now(timezone.utc).strftime("%H%M%S")
@@ -487,11 +489,7 @@ def save_daily_stats_html(stats_row: list[str]) -> None:
             if len(stats_row) > 0
             else local_now().strftime("%Y%m%d")
         )
-        output_html_path = (
-            Path(__file__).resolve().parents[1]
-            / "results"
-            / f"daily_result_{date_value}.html"
-        )
+        output_html_path = OUTPUT_DIRECTORY / f"daily_result_{date_value}.html"
         output_html_path.write_text(html_body, encoding="utf-8")
         print(f"✅ HTML enregistré : {output_html_path}")
 

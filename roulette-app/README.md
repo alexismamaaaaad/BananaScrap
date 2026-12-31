@@ -13,8 +13,8 @@ node server.js
 ```
 
 Ouvre ensuite <http://localhost:3000>. La roulette lit `RESEND_API_KEY` depuis
-l’environnement du serveur ou, à défaut, depuis `src/.env` à la racine du dépôt ;
-la clé n’a pas besoin d’être copiée dans ce projet.
+l’environnement du serveur ou, à défaut, depuis le fichier `.env` à la racine du
+dépôt ; la clé n’a pas besoin d’être copiée dans ce projet.
 
 ## Ajouter les réservations
 
@@ -45,7 +45,7 @@ les espaces superflus sont ignorés lors de la vérification.
 - Les fichiers `data/` ne sont pas servis par le serveur web.
 
 Les polices Janda Manatee Solid et Montserrat, ainsi que le logo, sont servis depuis
-les dossiers `fonts/` et `img/` du dépôt parent.
+`assets/fonts/` et `assets/images/` à la racine du dépôt.
 
 ## Tests
 

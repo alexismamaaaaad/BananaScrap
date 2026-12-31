@@ -408,7 +408,7 @@ def _required_environment_value(name: str) -> str:
 def _load_environment() -> None:
     source_directory = Path(__file__).resolve().parent
     load_dotenv(source_directory / ".env")
-    load_dotenv(source_directory.parent / ".env")
+    load_dotenv(source_directory.parents[1] / ".env")
 
 
 class SmartPlugController:

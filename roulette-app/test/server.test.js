@@ -189,12 +189,10 @@ test("a failed result email can be retried without drawing another prize", async
   assert.ok(storedResults[0].emailSentAt);
 });
 
-test("Resend key can be read from src/.env without exposing other values", (t) => {
+test("Resend key can be read from .env without exposing other values", (t) => {
   const workspaceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "banana-env-"));
-  const sourceDirectory = path.join(workspaceDirectory, "src");
-  fs.mkdirSync(sourceDirectory);
   fs.writeFileSync(
-    path.join(sourceDirectory, ".env"),
+    path.join(workspaceDirectory, ".env"),
     "OTHER_SECRET=do-not-load\nRESEND_API_KEY=\"test-resend-key\" # local only\n",
   );
   t.after(() => fs.rmSync(workspaceDirectory, { recursive: true, force: true }));
@@ -239,8 +237,12 @@ test("reservation and result JSON files are not served publicly", async (t) => {
   const response = await fetch(`${baseUrl}/data/reservations.json`);
   const pageResponse = await fetch(baseUrl);
   const scriptResponse = await fetch(`${baseUrl}/app.js`);
+  const logoResponse = await fetch(`${baseUrl}/assets/LogoBananaPadel.png`);
+  const fontResponse = await fetch(`${baseUrl}/fonts/Montserrat-Regular.ttf`);
 
   assert.equal(response.status, 404);
   assert.equal(pageResponse.headers.get("cache-control"), "no-store");
   assert.equal(scriptResponse.headers.get("cache-control"), "no-store");
+  assert.equal(logoResponse.status, 200);
+  assert.equal(fontResponse.status, 200);
 });

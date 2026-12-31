@@ -19,11 +19,12 @@ except ImportError:
 # ==============================================================================
 # CONFIGURATION ET CONSTANTES
 # ==============================================================================
-SRC_FOLDER = Path.cwd()
-RES_FOLDER = Path.cwd().parent / "results/"
-FNT_FOLDER = Path.cwd().parent / "fonts/"
-BCK_FOLDER = Path.cwd().parent / "backgrounds/"
-IMG_FOLDER = Path.cwd().parent / "img/"
+PROJECT_DIRECTORY = Path(__file__).resolve().parent
+REPOSITORY_DIRECTORY = PROJECT_DIRECTORY.parents[1]
+RES_FOLDER = PROJECT_DIRECTORY / "results"
+FNT_FOLDER = REPOSITORY_DIRECTORY / "assets" / "fonts"
+BCK_FOLDER = REPOSITORY_DIRECTORY / "assets" / "backgrounds"
+IMG_FOLDER = REPOSITORY_DIRECTORY / "assets" / "images"
 
 COLOR_WHITE = (255, 255, 255)
 COLOR_BLACK = (0, 0, 0)
@@ -513,7 +514,7 @@ def draw_schedule_grid(
         x_center = left_margin + (col + 0.5) * cell_w
 
         # Chargement de l'icône
-        icon_path = Path.cwd().parent / "img" / icon_name
+        icon_path = IMG_FOLDER / icon_name
         if icon_path.exists():
 
             icon = Image.open(icon_path).convert("RGBA")

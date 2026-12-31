@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 from zoneinfo import ZoneInfo
 
-from src.LightMgmt import (
+from automation.light_management.LightMgmt import (
     Booking,
     LightDecision,
     _build_driver,
@@ -29,15 +29,19 @@ def booking(start: tuple[int, int], end: tuple[int, int]) -> Booking:
 
 
 class EnvironmentTests(unittest.TestCase):
-    @patch("src.LightMgmt.load_dotenv")
-    def test_loads_source_and_repository_environment_files(self, load_dotenv: Mock) -> None:
+    @patch("automation.light_management.LightMgmt.load_dotenv")
+    def test_loads_project_and_repository_environment_files(
+        self,
+        load_dotenv: Mock,
+    ) -> None:
         _load_environment()
 
-        repository_root = Path(__file__).resolve().parents[1]
+        project_directory = Path(__file__).resolve().parents[1]
+        repository_root = project_directory.parents[1]
         self.assertEqual(
             load_dotenv.call_args_list,
             [
-                call(repository_root / "src" / ".env"),
+                call(project_directory / ".env"),
                 call(repository_root / ".env"),
             ],
         )
@@ -122,7 +126,7 @@ class CalendarLayoutTests(unittest.TestCase):
 
         with (
             patch(
-                "src.LightMgmt._read_calendar_layout",
+                "automation.light_management.LightMgmt._read_calendar_layout",
                 side_effect=[
                     stale_layout,
                     requested_layout,
@@ -130,8 +134,11 @@ class CalendarLayoutTests(unittest.TestCase):
                     requested_layout,
                 ],
             ),
-            patch("src.LightMgmt.time.monotonic", side_effect=iter(range(100))),
-            patch("src.LightMgmt.time.sleep"),
+            patch(
+                "automation.light_management.LightMgmt.time.monotonic",
+                side_effect=iter(range(100)),
+            ),
+            patch("automation.light_management.LightMgmt.time.sleep"),
         ):
             layout = _wait_for_stable_calendar(driver, date(2026, 12, 31))
 
@@ -158,7 +165,7 @@ class CalendarLayoutTests(unittest.TestCase):
 
 
 class BrowserSetupTests(unittest.TestCase):
-    @patch("src.LightMgmt.webdriver.Chrome")
+    @patch("automation.light_management.LightMgmt.webdriver.Chrome")
     def test_sets_browser_timezone_to_paris(self, chrome: Mock) -> None:
         driver = _build_driver()
 
@@ -170,7 +177,7 @@ class BrowserSetupTests(unittest.TestCase):
 
 
 class TuyaControllerTests(unittest.TestCase):
-    @patch("src.LightMgmt.TuyaOpenAPI")
+    @patch("automation.light_management.LightMgmt.TuyaOpenAPI")
     def test_does_not_send_redundant_command(self, api_class: Mock) -> None:
         api = api_class.return_value
         api.get.return_value = {
@@ -184,7 +191,7 @@ class TuyaControllerTests(unittest.TestCase):
         self.assertFalse(state_changed)
         api.post.assert_not_called()
 
-    @patch("src.LightMgmt.TuyaOpenAPI")
+    @patch("automation.light_management.LightMgmt.TuyaOpenAPI")
     def test_dry_run_keeps_planned_transition_without_sending_command(
         self,
         api_class: Mock,
@@ -201,7 +208,7 @@ class TuyaControllerTests(unittest.TestCase):
         self.assertTrue(state_changed)
         api.post.assert_not_called()
 
-    @patch("src.LightMgmt.TuyaOpenAPI")
+    @patch("automation.light_management.LightMgmt.TuyaOpenAPI")
     def test_retained_power_command_sends_requested_state_when_called(
         self,
         api_class: Mock,
@@ -219,7 +226,7 @@ class TuyaControllerTests(unittest.TestCase):
 
 
 class LightTransitionEmailTests(unittest.TestCase):
-    @patch("src.LightMgmt.send_light_transition_email")
+    @patch("automation.light_management.LightMgmt.send_light_transition_email")
     def test_does_not_email_when_light_is_already_in_requested_state(
         self,
         send_email: Mock,
@@ -237,7 +244,7 @@ class LightTransitionEmailTests(unittest.TestCase):
         self.assertFalse(changed)
         send_email.assert_not_called()
 
-    @patch("src.LightMgmt.send_light_transition_email")
+    @patch("automation.light_management.LightMgmt.send_light_transition_email")
     def test_emails_after_a_real_state_change(
         self,
         send_email: Mock,
@@ -262,7 +269,7 @@ class LightTransitionEmailTests(unittest.TestCase):
             "test-api-key",
         )
 
-    @patch("src.LightMgmt.send_light_transition_email")
+    @patch("automation.light_management.LightMgmt.send_light_transition_email")
     def test_does_not_email_when_decision_requires_no_change(
         self,
         send_email: Mock,
@@ -280,7 +287,7 @@ class LightTransitionEmailTests(unittest.TestCase):
         controller.ensure_power_state.assert_not_called()
         send_email.assert_not_called()
 
-    @patch("src.LightMgmt.resend.Emails.send")
+    @patch("automation.light_management.LightMgmt.resend.Emails.send")
     def test_sends_transition_email_with_action_and_reason(
         self,
         send_email: Mock,

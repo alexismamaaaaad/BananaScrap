@@ -1,5 +1,10 @@
 .env
-results/
-src/GoogleCloudCredentials.json
-__pycache__/
-*.pyc
+**/__pycache__/
+*.py[cod]
+**/GoogleCloudCredentials.json
+/automation/daily_statistics/results/*.xlsx
+/automation/daily_statistics/results/*.png
+/automation/daily_statistics/results/*.html
+!/automation/daily_statistics/results/template_daily_result.html
+.venv/
+.venv-*/

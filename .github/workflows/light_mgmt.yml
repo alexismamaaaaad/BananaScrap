@@ -22,10 +22,10 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: .github/workflows/light_mgmt.yml
+          cache-dependency-path: automation/light_management/requirements.txt
 
       - name: Install Python dependencies
-        run: python -m pip install selenium python-dotenv resend tuya-connector-python
+        run: python -m pip install -r automation/light_management/requirements.txt
 
       - name: Manage padel lights
         env:
@@ -35,4 +35,4 @@ jobs:
           TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
           TUYA_DEVICE_ID: ${{ secrets.TUYA_DEVICE_ID }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: python src/LightMgmt.py
+        run: python automation/light_management/LightMgmt.py
