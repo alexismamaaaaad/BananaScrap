@@ -1,0 +1,19 @@
+{
+  "tiers": [
+    {
+      "tier": "big",
+      "label": "Raquette de padel HEAD — valeur 100 €",
+      "count": 1
+    },
+    {
+      "tier": "medium",
+      "label": "Crédits 20 € + boîte de balles",
+      "count": 10
+    },
+    {
+      "tier": "small",
+      "label": "Crédits 5 €",
+      "count": 39
+    }
+  ]
+}

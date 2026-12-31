@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b2e57">
+    <title>La roue des cadeaux — Banana Padel</title>
+    <link rel="preload" href="/fonts/JandaManateeSolid.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="preload" href="/fonts/Montserrat-Regular.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="stylesheet" href="/styles.css?v=2">
+    <script src="/app.js?v=2" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Banana Padel, accueil">
+        <img src="/assets/LogoBananaPadel.png" alt="" class="brand-logo">
+        <span class="brand-name">BANANA PADEL</span>
+      </a>
+      <span class="topbar-note">LE JEU DES RÉSERVATIONS</span>
+      <button class="text-button is-hidden" id="logout-button" type="button">Quitter</button>
+    </header>
+
+    <main class="page-shell">
+      <section class="intro" id="intro">
+        <div class="intro-copy">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> À VOUS DE JOUER</p>
+          <h1>La roue<br><span>des cadeaux</span></h1>
+          <p class="intro-text">
+            Ta réservation te donne accès à un tour. Entre tes informations et découvre
+            ce que la roue te réserve.
+          </p>
+          <div class="prize-summary" role="list" aria-label="Composition de la roue">
+            <div class="prize-summary-item" role="listitem">
+              <span class="prize-count prize-count-big">1×</span>
+              <span class="prize-copy"><strong>Gros lot</strong><small>Raquette HEAD · valeur 100 €</small></span>
+            </div>
+            <div class="prize-summary-item" role="listitem">
+              <span class="prize-count prize-count-medium">10×</span>
+              <span class="prize-copy"><strong>Lots moyens</strong><small>20 € de crédits + boîte de balles</small></span>
+            </div>
+            <div class="prize-summary-item" role="listitem">
+              <span class="prize-count prize-count-small">39×</span>
+              <span class="prize-copy"><strong>Petits lots</strong><small>5 € de crédits</small></span>
+            </div>
+          </div>
+        </div>
+
+        <section class="login-card" id="login-panel" aria-labelledby="login-title">
+          <div class="card-kicker">ACCÈS JOUEUR</div>
+          <h2 id="login-title">Retrouve ta réservation</h2>
+          <p class="card-description">Utilise les informations indiquées lors de l’inscription.</p>
+          <form id="login-form">
+            <label for="reservation-number">Numéro de réservation</label>
+            <input
+              id="reservation-number"
+              name="reservationNumber"
+              autocomplete="off"
+              placeholder="Ex. RES-4821"
+              required
+            >
+            <label for="reservation-name">Nom de la réservation</label>
+            <input
+              id="reservation-name"
+              name="reservationName"
+              autocomplete="name"
+              placeholder="Ex. Martin"
+              required
+            >
+            <button class="primary-button" type="submit">
+              Accéder à ma roue <span aria-hidden="true">→</span>
+            </button>
+            <p class="form-message" id="login-message" role="status" aria-live="polite"></p>
+          </form>
+          <p class="privacy-note">Un seul tour est autorisé par réservation.</p>
+        </section>
+      </section>
+
+      <section class="game-panel is-hidden" id="game-panel" aria-labelledby="game-title">
+        <div class="game-heading">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot"></span> C’EST TON MOMENT</p>
+            <h2 id="game-title">Bonne chance !</h2>
+          </div>
+          <p class="player-badge" id="player-badge"></p>
+        </div>
+
+        <div class="game-layout">
+          <div class="wheel-card">
+            <div class="wheel-wrap" id="wheel-wrap">
+              <div class="wheel-pointer" aria-hidden="true"></div>
+              <canvas
+                id="wheel-canvas"
+                width="640"
+                height="640"
+                role="img"
+                aria-label="Roue de 50 lots"
+              ></canvas>
+              <div class="wheel-hub" aria-hidden="true">
+                <img src="/assets/LogoBananaPadel.png" alt="">
+              </div>
+            </div>
+            <p class="wheel-caption">50 cases · 1 résultat · que la chance soit avec toi</p>
+          </div>
+
+          <aside class="play-card">
+            <div class="card-kicker">TA RÉSERVATION</div>
+            <p class="reservation-number" id="reservation-display"></p>
+            <p class="card-description">La roue s’arrêtera sur ton lot. Le résultat sera enregistré automatiquement.</p>
+            <button class="primary-button spin-button" id="spin-button" type="button" disabled>
+              <span class="button-label">Faire tourner la roue</span>
+              <span class="button-arrow" aria-hidden="true">↗</span>
+            </button>
+            <p class="form-message" id="game-message" role="status" aria-live="polite"></p>
+            <div class="result-box is-hidden" id="result-box" aria-live="polite">
+              <p class="result-kicker" id="result-kicker"></p>
+              <p class="result-label" id="result-label"></p>
+              <p class="result-date" id="result-date"></p>
+            </div>
+            <div class="legend" aria-label="Lots à gagner">
+              <div class="legend-item">
+                <i class="dot dot-big" aria-hidden="true"></i>
+                <span><strong>Raquette HEAD</strong><small>Valeur 100 € · gros lot</small></span>
+                <b>1×</b>
+              </div>
+              <div class="legend-item">
+                <i class="dot dot-medium" aria-hidden="true"></i>
+                <span><strong>20 € de crédits</strong><small>+ boîte de balles</small></span>
+                <b>10×</b>
+              </div>
+              <div class="legend-item">
+                <i class="dot dot-small" aria-hidden="true"></i>
+                <span><strong>5 € de crédits</strong><small>Petit lot</small></span>
+                <b>39×</b>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <footer class="page-footer">
+        <span>FAIT POUR LES JOUEURS</span>
+        <span class="footer-ball" aria-hidden="true">●</span>
+        <span>BANANA PADEL</span>
+      </footer>
+    </main>
+
+    <dialog class="prize-dialog" id="prize-dialog" aria-labelledby="prize-dialog-title">
+      <div class="prize-dialog-card">
+        <button
+          class="dialog-close"
+          id="dialog-close-icon"
+          type="button"
+          aria-label="Fermer la fenêtre"
+        >×</button>
+        <div class="confetti-layer" id="confetti-layer" aria-hidden="true"></div>
+        <div class="prize-dialog-content">
+          <p class="dialog-kicker" id="dialog-kicker"></p>
+          <div class="celebration-icon" aria-hidden="true">✦</div>
+          <h2 id="prize-dialog-title">Félicitations !</h2>
+          <p class="dialog-description" id="dialog-description"></p>
+          <div class="prize-ticket">
+            <span class="ticket-label">TON LOT</span>
+            <p id="dialog-prize-label"></p>
+          </div>
+          <p class="dialog-note">Ton résultat est enregistré avec ta réservation.</p>
+          <button class="primary-button dialog-confirm" id="dialog-confirm" type="button">
+            Génial, merci ! <span aria-hidden="true">✓</span>
+          </button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>
