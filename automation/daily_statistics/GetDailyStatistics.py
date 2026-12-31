@@ -1,8 +1,9 @@
 import calendar
 import json
 import os
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -594,6 +595,88 @@ def count_slots_by_resource_id(driver: webdriver.Chrome):
     return counts
 
 
+def wait_for_booking_calendar(
+    driver: webdriver.Chrome,
+    calendar_date: date,
+) -> None:
+    calendar_url = (
+        f"{URL.rstrip('/')}/creneaux.asp?"
+        f"date_reservation={calendar_date.isoformat()}&token="
+    )
+    driver.get(calendar_url)
+
+    WebDriverWait(driver, 30).until(
+        lambda current_driver: current_driver.execute_script(
+            """
+            return performance.getEntriesByType('resource').some(entry =>
+                entry.name.toLowerCase().includes('/loadcalendrier.asp') &&
+                entry.responseEnd > 0
+            );
+            """
+        )
+    )
+
+    previous_layout = None
+    stable_reads = 0
+
+    def calendar_is_stable(current_driver: webdriver.Chrome) -> bool:
+        nonlocal previous_layout, stable_reads
+        layout = current_driver.execute_script(
+            """
+            const heading = document.querySelector('.fc-toolbar .fc-center h2');
+            const labels = [...document.querySelectorAll('.fc-time-grid .fc-axis')]
+                .map(element => {
+                    const rect = element.getBoundingClientRect();
+                    return {
+                        time: (element.innerText || '').trim(),
+                        y: Math.round(rect.top * 100) / 100
+                    };
+                })
+                .filter(label => /^\\d{1,2}:\\d{2}$/.test(label.time));
+            const events = [...document.querySelectorAll(
+                '.fc-time-grid-event, .fc-timegrid-event'
+            )].map(element => {
+                const rect = element.getBoundingClientRect();
+                return {
+                    top: Math.round(rect.top * 100) / 100,
+                    left: Math.round(rect.left * 100) / 100,
+                    width: Math.round(rect.width * 100) / 100,
+                    height: Math.round(rect.height * 100) / 100
+                };
+            });
+            return {
+                heading: heading ? heading.innerText.trim() : '',
+                labels,
+                events
+            };
+            """
+        )
+
+        heading_tokens = set(re.findall(r"\b[\w]+\b", layout["heading"].lower()))
+        day_is_expected = str(calendar_date.day) in heading_tokens or (
+            calendar_date.day == 1 and "1er" in heading_tokens
+        )
+        if (
+            not layout["heading"]
+            or str(calendar_date.year) not in heading_tokens
+            or not day_is_expected
+            or len(layout["labels"]) < 2
+        ):
+            previous_layout = None
+            stable_reads = 0
+            return False
+
+        if layout == previous_layout:
+            stable_reads += 1
+            return stable_reads >= 2
+
+        previous_layout = layout
+        stable_reads = 0
+        return False
+
+    WebDriverWait(driver, 15, poll_frequency=0.25).until(calendar_is_stable)
+
+
 def main() -> None:
 
     log_step("Vérification des Variables d'Environnement")
@@ -701,31 +784,27 @@ def main() -> None:
             capture_debug_artifacts(driver, "login_failed")
             raise e
 
-        # Essayer de lire le nombre de créneaux joués du jour
-        try:
-            wait_for_element(
-                driver,
-                By.CSS_SELECTOR,
-                ".fc",
-                timeout=10,
-            )
-            slot_counts = count_slots_by_resource_id(driver)
-            played_slots = sum(slot_counts.values())
-            double1_slots = slot_counts["DOUBLE 1"]
-            double2_slots = slot_counts["DOUBLE 2"]
-            simple_slots = slot_counts["Simple"]
-        except Exception as exc:
-            played_slots = 0
-            double1_slots = 0
-            double2_slots = 0
-            simple_slots = 0
-            print(f"⚠️ Impossible de compter les créneaux joués : {exc}")
+        dashboard_url = driver.current_url
+        log_step("Chargement du calendrier des créneaux")
+        wait_for_booking_calendar(driver, local_now().date())
+        slot_counts = count_slots_by_resource_id(driver)
+        played_slots = sum(slot_counts.values())
+        double1_slots = slot_counts["DOUBLE 1"]
+        double2_slots = slot_counts["DOUBLE 2"]
+        simple_slots = slot_counts["Simple"]
 
         print("📊 Stats Créneaux Joués :")
         print("  - Total :", played_slots)
         print("  - DOUBLE 1 :", double1_slots)
         print("  - DOUBLE 2 :", double2_slots)
         print("  - Simple :", simple_slots)
+
+        driver.get(dashboard_url)
+        wait_for_element(
+            driver,
+            By.XPATH,
+            "//*[contains(text(), 'PAIEMENTS EN LIGNE')]",
+        )
 
         log_step("Navigation vers Suivi des Paiements")
         try:
