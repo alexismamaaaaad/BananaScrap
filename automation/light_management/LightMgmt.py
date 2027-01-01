@@ -214,10 +214,9 @@ class SmartPlugController:
         if self.get_power_state() == desired_on:
             logging.info("La lumière est déjà dans l'état demandé.")
             return False
-        # Décommenter pour réactiver le pilotage physique de la lumière.
-        # self._set_power_state(desired_on)
+        self._set_power_state(desired_on)
         logging.info(
-            "Simulation : commande Tuya ignorée, la lumière serait %s.",
+            "Commande Tuya envoyée : lumière %s.",
             "allumée" if desired_on else "éteinte",
         )
         return True

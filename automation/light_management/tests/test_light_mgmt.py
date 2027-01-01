@@ -154,7 +154,7 @@ class TuyaControllerTests(unittest.TestCase):
         api.post.assert_not_called()
 
     @patch("automation.light_management.LightMgmt.TuyaOpenAPI")
-    def test_dry_run_keeps_planned_transition_without_sending_command(
+    def test_sends_command_when_power_state_differs(
         self,
         api_class: Mock,
     ) -> None:
@@ -168,7 +168,32 @@ class TuyaControllerTests(unittest.TestCase):
         state_changed = controller.ensure_power_state(True)
 
         self.assertTrue(state_changed)
-        api.post.assert_not_called()
+        api.post.assert_called_once_with(
+            "/v1.0/devices/device/commands",
+            {"commands": [{"code": "switch_1", "value": True}]},
+        )
+
+    @patch("automation.light_management.LightMgmt.TuyaOpenAPI")
+    def test_reports_rejected_power_command(
+        self,
+        api_class: Mock,
+    ) -> None:
+        api = api_class.return_value
+        api.get.return_value = {
+            "success": True,
+            "result": [{"code": "switch_1", "value": False}],
+        }
+        api.post.return_value = {
+            "success": False,
+            "code": "DEVICE_OFFLINE",
+            "msg": "Device is offline",
+        }
+        controller = SmartPlugController("endpoint", "access-id", "secret", "device")
+
+        with self.assertRaisesRegex(RuntimeError, "DEVICE_OFFLINE"):
+            controller.ensure_power_state(True)
+
+        api.post.assert_called_once()
 
     @patch("automation.light_management.LightMgmt.TuyaOpenAPI")
     def test_retained_power_command_sends_requested_state_when_called(

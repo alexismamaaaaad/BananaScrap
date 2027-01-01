@@ -39,6 +39,8 @@ Les automatisations récupèrent les réservations directement via l'API HTTP de
 LiveExperience, sans navigateur. Elles utilisent `APP_LOG` et `APP_PWD` dans
 `.env`. Le script manuel `GenerateStoryFull.py` conserve ses dépendances
 Selenium et Pillow, installées séparément avec `requirements_story.txt`.
+La gestion des lumières envoie maintenant les commandes physiques à Tuya ;
+vérifie les identifiants et l'appareil configurés avant d'activer le workflow.
 
 La roulette se lance depuis son dossier avec `npm start` et se teste avec
 `npm test`. Voir [roulette-app/README.md](roulette-app/README.md) pour son
