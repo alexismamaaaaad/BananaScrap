@@ -1,11 +1,7 @@
 import logging
 import os
-import re
-import statistics
-import time
-import unicodedata
 from dataclasses import dataclass
-from datetime import date, datetime, time as datetime_time, timedelta
+from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -13,49 +9,19 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 import resend
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import WebDriverWait
 from tuya_connector import TUYA_LOGGER, TuyaOpenAPI
 
-URL = "https://gestion-370.livexperience.fr/"
+from automation.livexperience_api import (
+    create_authenticated_session,
+    fetch_calendar_events_for_session,
+)
+
 LOCAL_TIMEZONE = ZoneInfo("Europe/Paris")
 TUYA_ENDPOINT = "https://openapi.tuyaeu.com"
 TUYA_SWITCH_CODE = "switch_1"
 ANTICIPATION = timedelta(minutes=15)
 NO_BOOKING_LOOKAHEAD = timedelta(hours=1)
 OFF_DELAY = timedelta(minutes=30)
-
-FRENCH_MONTHS = (
-    "janvier",
-    "fevrier",
-    "mars",
-    "avril",
-    "mai",
-    "juin",
-    "juillet",
-    "aout",
-    "septembre",
-    "octobre",
-    "novembre",
-    "decembre",
-)
-ENGLISH_MONTHS = (
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-)
 
 TUYA_LOGGER.setLevel(logging.ERROR)
 
@@ -144,258 +110,29 @@ def decide_light_action(bookings: list[Booking], now: datetime) -> LightDecision
     return LightDecision(None, "Aucune action nécessaire pour le moment.")
 
 
-def _normalize_text(value: str) -> str:
-    return "".join(
-        character
-        for character in unicodedata.normalize("NFD", value.lower())
-        if not unicodedata.combining(character)
-    )
+def _parse_calendar_datetime(value: Any, field_name: str) -> datetime:
+    if not isinstance(value, str):
+        raise RuntimeError(f"Calendar event has no valid {field_name}.")
+    try:
+        parsed = datetime.fromisoformat(value.replace(" ", "T", 1))
+    except ValueError as error:
+        raise RuntimeError(f"Invalid calendar {field_name}: {value!r}.") from error
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=LOCAL_TIMEZONE)
+    return parsed.astimezone(LOCAL_TIMEZONE)
 
 
-def _heading_matches_date(heading: str, expected_date: date) -> bool:
-    normalized = _normalize_text(heading)
-    tokens = set(re.findall(r"\b[\w]+\b", normalized))
-    month_names = {
-        FRENCH_MONTHS[expected_date.month - 1],
-        ENGLISH_MONTHS[expected_date.month - 1],
-    }
-    expected_day = str(expected_date.day)
-    if expected_date.day == 1:
-        day_matches = expected_day in tokens or "1er" in tokens
-    else:
-        day_matches = expected_day in tokens
-    return (
-        day_matches
-        and str(expected_date.year) in tokens
-        and bool(month_names.intersection(tokens))
-    )
-
-
-def _round_to_quarter_hour(minutes: float, field_name: str) -> int:
-    rounded = int(round(minutes / 15) * 15)
-    if abs(minutes - rounded) > 4:
-        raise ValueError(
-            f"Position de calendrier incohérente pour {field_name} ({minutes:.1f} min)."
-        )
-    return rounded
-
-
-def bookings_from_calendar_layout(
-    calendar_date: date,
-    labels: list[dict[str, Any]],
-    events: list[dict[str, float]],
+def bookings_from_calendar_events(
+    events: list[dict[str, Any]],
 ) -> list[Booking]:
-    hourly_labels: dict[int, float] = {}
-    for label in labels:
-        match = re.fullmatch(r"(\d{1,2}):(\d{2})", str(label["time"]).strip())
-        if match:
-            minutes = int(match.group(1)) * 60 + int(match.group(2))
-            hourly_labels[minutes] = float(label["y"])
-
-    ordered_labels = sorted(hourly_labels.items())
-    if len(ordered_labels) < 2:
-        raise ValueError("Les repères horaires du calendrier sont introuvables.")
-
-    scale_samples = [
-        (next_y - current_y) / (next_minute - current_minute)
-        for (current_minute, current_y), (next_minute, next_y) in zip(
-            ordered_labels, ordered_labels[1:]
-        )
-        if next_minute > current_minute and next_y > current_y
-    ]
-    if not scale_samples:
-        raise ValueError("Échelle horaire du calendrier invalide.")
-    pixels_per_minute = statistics.median(scale_samples)
-    if pixels_per_minute <= 0:
-        raise ValueError("Échelle horaire du calendrier invalide.")
-
-    base_minutes, base_y = ordered_labels[0]
-    midnight = datetime.combine(calendar_date, datetime_time.min, tzinfo=LOCAL_TIMEZONE)
     bookings = []
     for event in events:
-        top = float(event["top"])
-        height = float(event["height"])
-        if height <= 0:
-            raise ValueError("Un événement du calendrier a une hauteur invalide.")
-
-        start_minutes = _round_to_quarter_hour(
-            base_minutes + (top - base_y) / pixels_per_minute,
-            "début",
-        )
-        duration_minutes = _round_to_quarter_hour(
-            height / pixels_per_minute,
-            "durée",
-        )
-        if duration_minutes <= 0:
-            raise ValueError("Durée de réservation invalide.")
-
-        start = midnight + timedelta(minutes=start_minutes)
-        bookings.append(
-            Booking(start=start, end=start + timedelta(minutes=duration_minutes))
-        )
-
+        if "id_client" not in event:
+            continue
+        start = _parse_calendar_datetime(event.get("start"), "start")
+        end = _parse_calendar_datetime(event.get("end"), "end")
+        bookings.append(Booking(start=start, end=end))
     return bookings
-
-
-def _calendar_request_count(driver: webdriver.Chrome) -> int:
-    return int(
-        driver.execute_script(
-            """
-            return performance.getEntriesByType('resource')
-                .filter(entry => entry.name.toLowerCase().includes('/loadcalendrier.asp'))
-                .length;
-            """
-        )
-    )
-
-
-def _read_calendar_layout(driver: webdriver.Chrome) -> dict[str, Any]:
-    return driver.execute_script(
-        """
-        const heading = document.querySelector('.fc-toolbar .fc-center h2');
-        const labels = [...document.querySelectorAll('.fc-time-grid .fc-axis')]
-            .map(element => {
-                const rect = element.getBoundingClientRect();
-                return {
-                    time: (element.innerText || '').trim(),
-                    y: Math.round(rect.top * 100) / 100
-                };
-            })
-            .filter(label => /^\\d{1,2}:\\d{2}$/.test(label.time));
-        const events = [...document.querySelectorAll(
-            '.fc-time-grid-event, .fc-timegrid-event'
-        )].map(element => {
-            const rect = element.getBoundingClientRect();
-            return {
-                top: Math.round(rect.top * 100) / 100,
-                height: Math.round(rect.height * 100) / 100
-            };
-        });
-        return {
-            heading: heading ? heading.innerText.trim() : '',
-            labels,
-            events
-        };
-        """
-    )
-
-
-def _wait_for_stable_calendar(
-    driver: webdriver.Chrome,
-    expected_date: date,
-) -> dict[str, Any]:
-    deadline = time.monotonic() + 15
-    previous_layout = None
-    stable_reads = 0
-    last_heading = ""
-
-    while time.monotonic() < deadline:
-        layout = _read_calendar_layout(driver)
-        last_heading = layout["heading"]
-        if (
-            _heading_matches_date(last_heading, expected_date)
-            and len(layout["labels"]) >= 2
-        ):
-            if layout == previous_layout:
-                stable_reads += 1
-                if stable_reads >= 2:
-                    return layout
-            else:
-                stable_reads = 0
-                previous_layout = layout
-        else:
-            previous_layout = None
-            stable_reads = 0
-        time.sleep(0.25)
-
-    raise TimeoutError(
-        f"Le calendrier n'a pas affiché la date attendue "
-        f"{expected_date:%d/%m/%Y} (dernier titre : {last_heading!r})."
-    )
-
-
-def _wait_for_calendar_request(
-    driver: webdriver.Chrome,
-    previous_count: int,
-    expected_date: date,
-) -> dict[str, Any]:
-    WebDriverWait(driver, 30).until(
-        lambda current_driver: _calendar_request_count(current_driver) > previous_count
-    )
-    return _wait_for_stable_calendar(driver, expected_date)
-
-
-def _load_previous_day(
-    driver: webdriver.Chrome,
-    today: date,
-) -> dict[str, Any]:
-    previous_count = _calendar_request_count(driver)
-    previous_button = WebDriverWait(driver, 15).until(
-        EC.element_to_be_clickable((By.CSS_SELECTOR, ".fc-prev-button"))
-    )
-    driver.execute_script("arguments[0].click();", previous_button)
-    return _wait_for_calendar_request(
-        driver,
-        previous_count,
-        today - timedelta(days=1),
-    )
-
-
-def _build_driver() -> webdriver.Chrome:
-    options = Options()
-    options.add_argument("--headless=new")
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--disable-gpu")
-    options.add_argument("--window-size=1920,1080")
-    driver = webdriver.Chrome(options=options)
-    driver.execute_cdp_cmd(
-        "Emulation.setTimezoneOverride",
-        {"timezoneId": LOCAL_TIMEZONE.key},
-    )
-    return driver
-
-
-def _login_and_load_today(
-    driver: webdriver.Chrome,
-    login: str,
-    password: str,
-    today: date,
-) -> dict[str, Any]:
-    driver.get(URL)
-    login_input = WebDriverWait(driver, 20).until(
-        EC.element_to_be_clickable(
-            (
-                By.CSS_SELECTOR,
-                "input[name='login'], input[type='text'], input[type='email']",
-            )
-        )
-    )
-    password_input = driver.find_element(
-        By.CSS_SELECTOR,
-        "input[name='mot_de_passe'], input[name='password'], input[type='password']",
-    )
-
-    login_input.clear()
-    login_input.send_keys(login)
-    password_input.clear()
-    password_input.send_keys(password)
-    form = password_input.find_element(By.XPATH, "./ancestor::form")
-    driver.execute_script("arguments[0].submit();", form)
-
-    WebDriverWait(driver, 20).until(
-        lambda current_driver: any(
-            page_path in current_driver.current_url.lower()
-            for page_path in ("/dashboard.asp", "/creneaux.asp")
-        )
-    )
-    calendar_url = (
-        f"{URL.rstrip('/')}/creneaux.asp?"
-        f"date_reservation={today.isoformat()}&token="
-    )
-    driver.get(calendar_url)
-
-    return _wait_for_calendar_request(driver, 0, today)
 
 
 def _required_environment_value(name: str) -> str:
@@ -548,27 +285,12 @@ def main() -> None:
 
     now = datetime.now(LOCAL_TIMEZONE)
     today = now.date()
-    driver = _build_driver()
-    try:
-        today_layout = _login_and_load_today(
-            driver,
-            app_login,
-            app_password,
-            today,
-        )
-        today_bookings = bookings_from_calendar_layout(
-            today,
-            today_layout["labels"],
-            today_layout["events"],
-        )
-        yesterday_layout = _load_previous_day(driver, today)
-        yesterday_bookings = bookings_from_calendar_layout(
-            today - timedelta(days=1),
-            yesterday_layout["labels"],
-            yesterday_layout["events"],
-        )
-    finally:
-        driver.quit()
+    session = create_authenticated_session(app_login, app_password)
+    today_events = fetch_calendar_events_for_session(session, today)
+    yesterday_date = today - timedelta(days=1)
+    yesterday_events = fetch_calendar_events_for_session(session, yesterday_date)
+    today_bookings = bookings_from_calendar_events(today_events)
+    yesterday_bookings = bookings_from_calendar_events(yesterday_events)
 
     bookings = yesterday_bookings + today_bookings
     decision = decide_light_action(bookings, datetime.now(LOCAL_TIMEZONE))

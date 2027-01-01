@@ -35,4 +35,4 @@ jobs:
           TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
           TUYA_DEVICE_ID: ${{ secrets.TUYA_DEVICE_ID }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: python automation/light_management/LightMgmt.py
+        run: python -m automation.light_management.LightMgmt

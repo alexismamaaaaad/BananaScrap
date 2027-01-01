@@ -1,5 +1,5 @@
 import unittest
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 from zoneinfo import ZoneInfo
@@ -7,11 +7,9 @@ from zoneinfo import ZoneInfo
 from automation.light_management.LightMgmt import (
     Booking,
     LightDecision,
-    _build_driver,
     _load_environment,
     _apply_light_decision,
-    _wait_for_stable_calendar,
-    bookings_from_calendar_layout,
+    bookings_from_calendar_events,
     decide_light_action,
     send_light_transition_email,
     SmartPlugController,
@@ -106,74 +104,38 @@ class LightDecisionTests(unittest.TestCase):
         self.assertIsNone(decision.desired_on)
 
 
-class CalendarLayoutTests(unittest.TestCase):
-    def test_waits_until_calendar_heading_matches_requested_date(self) -> None:
-        labels = [
-            {"time": "06:00", "y": 10},
-            {"time": "07:00", "y": 20},
-        ]
-        stale_layout = {
-            "heading": "mercredi 30 décembre 2026",
-            "labels": labels,
-            "events": [],
-        }
-        requested_layout = {
-            "heading": "jeudi 31 décembre 2026",
-            "labels": labels,
-            "events": [],
-        }
-        driver = Mock()
-
-        with (
-            patch(
-                "automation.light_management.LightMgmt._read_calendar_layout",
-                side_effect=[
-                    stale_layout,
-                    requested_layout,
-                    requested_layout,
-                    requested_layout,
-                ],
-            ),
-            patch(
-                "automation.light_management.LightMgmt.time.monotonic",
-                side_effect=iter(range(100)),
-            ),
-            patch("automation.light_management.LightMgmt.time.sleep"),
-        ):
-            layout = _wait_for_stable_calendar(driver, date(2026, 12, 31))
-
-        self.assertEqual(layout["heading"], requested_layout["heading"])
-
-    def test_converts_event_geometry_to_booking_times(self) -> None:
-        bookings = bookings_from_calendar_layout(
-            date(2026, 12, 30),
+class CalendarApiTests(unittest.TestCase):
+    def test_converts_client_events_to_paris_bookings(self) -> None:
+        bookings = bookings_from_calendar_events(
             [
-                {"time": "06:00", "y": -171},
-                {"time": "07:00", "y": -130},
-                {"time": "08:00", "y": -89},
-            ],
-            [
-                {"top": 136, "height": 62},
-                {"top": 34, "height": 41},
-            ],
+                {
+                    "id_client": "client-1",
+                    "start": "2026-12-30T10:00:00",
+                    "end": "2026-12-30T11:30:00",
+                },
+                {
+                    "id_client": "client-2",
+                    "start": "2026-12-30T08:00:00+00:00",
+                    "end": "2026-12-30T09:30:00+00:00",
+                },
+                {
+                    "start": "2026-12-30T12:00:00",
+                    "end": "2026-12-30T13:00:00",
+                },
+            ]
         )
 
         self.assertEqual(
-            [(item.start.hour, item.start.minute, item.end.hour, item.end.minute) for item in bookings],
-            [(13, 30, 15, 0), (11, 0, 12, 0)],
+            [(booking.start.hour, booking.end.hour) for booking in bookings],
+            [(10, 11), (9, 10)],
         )
+        self.assertTrue(all(item.start.tzinfo == TIMEZONE for item in bookings))
 
-
-class BrowserSetupTests(unittest.TestCase):
-    @patch("automation.light_management.LightMgmt.webdriver.Chrome")
-    def test_sets_browser_timezone_to_paris(self, chrome: Mock) -> None:
-        driver = _build_driver()
-
-        self.assertIs(driver, chrome.return_value)
-        driver.execute_cdp_cmd.assert_called_once_with(
-            "Emulation.setTimezoneOverride",
-            {"timezoneId": "Europe/Paris"},
-        )
+    def test_rejects_client_event_with_missing_start(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "start"):
+            bookings_from_calendar_events(
+                [{"id_client": "client-1", "end": "2026-12-30T11:30:00"}]
+            )
 
 
 class TuyaControllerTests(unittest.TestCase):

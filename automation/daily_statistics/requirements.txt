@@ -2,7 +2,6 @@ gspread
 google-auth
 openpyxl
 pandas
-Pillow
 python-dotenv
+requests
 resend
-selenium

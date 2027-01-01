@@ -1,10 +1,9 @@
 import calendar
 import json
 import os
-import re
-import sys
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import gspread
@@ -12,14 +11,17 @@ import pandas as pd
 import resend
 from dotenv import load_dotenv
 from google.oauth2.service_account import Credentials
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import WebDriverWait
 
-URL = "https://gestion-370.livexperience.fr/"
+from automation.daily_statistics.liveexperience_reports import (
+    parse_cancellation_rows,
+    parse_dashboard_badges,
+    parse_payment_totals,
+)
+from automation.livexperience_api import (
+    create_authenticated_session,
+    fetch_calendar_events_for_session,
+    fetch_page,
+)
 
 # 1. Définir les scopes d'accès
 SCOPES = [
@@ -85,81 +87,6 @@ def log_step(step_name: str):
     print("\n==================================================")
     print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] 🚀 ÉTAPE : {step_name}")
     print("==================================================")
-
-
-def capture_debug_artifacts(driver: webdriver.Chrome, prefix: str = "debug_error"):
-    """Prend une capture d'écran et sauvegarde le HTML de la page actuelle."""
-    try:
-        results_dir = OUTPUT_DIRECTORY
-        results_dir.mkdir(exist_ok=True, parents=True)
-
-        timestamp = datetime.now(timezone.utc).strftime("%H%M%S")
-        img_path = results_dir / f"{prefix}_{timestamp}.png"
-        html_path = results_dir / f"{prefix}_{timestamp}.html"
-
-        driver.save_screenshot(str(img_path))
-        html_path.write_text(driver.page_source, encoding="utf-8")
-
-        print(f"📸 DEBUG Artifacts sauvegardés :")
-        print(f"   - Image : {img_path}")
-        print(f"   - HTML  : {html_path}")
-        print(f"📍 URL courante : {driver.current_url}")
-    except Exception as e:
-        print(f"⚠️ Impossible de capturer les artefacts : {e}")
-
-
-def build_driver() -> webdriver.Chrome:
-    log_step("Initialisation du driver Chrome")
-    options = Options()
-
-    options.add_argument("--no-sandbox")
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--disable-gpu")
-    options.add_argument("--window-size=1920,1080")
-
-    user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-    options.add_argument(f"user-agent={user_agent}")
-
-    driver = webdriver.Chrome(options=options)
-    print("✅ Driver Chrome créé avec succès.")
-    return driver
-
-
-def wait_for_element(driver: webdriver.Chrome, by: str, value: str, timeout: int = 20):
-    print(f"⏳ Attente présence élément : ({by} = '{value}') [Timeout={timeout}s]")
-    return WebDriverWait(driver, timeout).until(
-        EC.presence_of_element_located((by, value))
-    )
-
-
-def wait_for_interactable(
-    driver: webdriver.Chrome, by: str, value: str, timeout: int = 20
-):
-    print(f"⏳ Attente élément cliquable : ({by} = '{value}') [Timeout={timeout}s]")
-    return WebDriverWait(driver, timeout).until(EC.element_to_be_clickable((by, value)))
-
-
-def find_clickable_link(driver: webdriver.Chrome, text: str):
-    print(f"🔍 Recherche du lien cliquable contenant le texte : '{text}'")
-    normalized_text = text.lower()
-    candidates = [
-        f"//a[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{normalized_text}')]",
-        f"//button[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{normalized_text}')]",
-        f"//span[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{normalized_text}')]",
-    ]
-
-    for xpath in candidates:
-        try:
-            elem = WebDriverWait(driver, 5).until(
-                EC.element_to_be_clickable((By.XPATH, xpath))
-            )
-            print(f"✅ Trouvé via XPath : {xpath}")
-            return elem
-        except Exception:
-            continue
-
-    print(f"❌ Échec de recherche du texte : '{text}'")
-    raise TimeoutError(f"Unable to find clickable element containing text: {text}")
 
 
 def save_to_excel(row: list[str]) -> None:
@@ -510,476 +437,112 @@ def save_daily_stats_html(stats_row: list[str]) -> None:
         print(f"⚠️ Échec de la génération du fichier HTML : {exc}")
 
 
-def count_slots_by_resource_id(driver: webdriver.Chrome):
-    print("📊 Comptage des créneaux dans le planning...")
+RESOURCE_CATEGORIES = {
+    "2769": "DOUBLE 1",
+    "2770": "DOUBLE 2",
+    "2768": "Simple",
+}
+
+
+def count_slots_by_resource_id(
+    events: list[dict[str, Any]],
+) -> dict[str, int]:
     counts = {"DOUBLE 1": 0, "DOUBLE 2": 0, "Simple": 0}
-    events = driver.find_elements(
-        By.CSS_SELECTOR, ".fc-time-grid-event, .fc-timegrid-event"
-    )
-
-    if not events:
-        print("ℹ️ Aucun événement trouvé dans le planning")
-        return counts
-
-    headers = []
-    for label in ["DOUBLE 1", "DOUBLE 2", "Simple"]:
-        try:
-            header = driver.find_element(
-                By.XPATH,
-                (
-                    "//*[contains(@class, 'fc-resource-cell') or contains(@class, 'fc-col-header-cell')]"
-                    f"[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), '{label.lower()}')]"
-                ),
-            )
-            headers.append((label, header))
-        except Exception:
-            continue
-
-    if headers:
-        for event in events:
-            try:
-                event_center = event.location["x"] + event.size["width"] / 2
-            except Exception:
-                continue
-
-            matched = False
-            for label, header in sorted(
-                headers, key=lambda item: item[1].location["x"]
-            ):
-                try:
-                    left = header.location["x"]
-                    right = left + header.size["width"]
-                except Exception:
-                    continue
-
-                if left <= event_center <= right:
-                    counts[label] += 1
-                    matched = True
-                    break
-
-            if not matched:
-                counts["Simple"] += 1
-
-        return counts
-
     for event in events:
-        text = " ".join(
-            filter(
-                None,
-                [
-                    event.text,
-                    event.get_attribute("innerText") or "",
-                    event.get_attribute("title") or "",
-                    event.get_attribute("data-resource-id") or "",
-                ],
+        if "id_client" not in event:
+            continue
+        resource_id = str(event.get("resourceId", ""))
+        category = RESOURCE_CATEGORIES.get(resource_id)
+        if category is None:
+            raise RuntimeError(
+                f"Identifiant de terrain LiveExperience inconnu : {resource_id!r}."
             )
-        ).lower()
-
-        if (
-            "double 2" in text
-            or "double2" in text
-            or ("double" in text and "2" in text)
-        ):
-            counts["DOUBLE 2"] += 1
-        elif (
-            "double 1" in text
-            or "double1" in text
-            or ("double" in text and "1" in text)
-        ):
-            counts["DOUBLE 1"] += 1
-        elif "simple" in text or "single" in text:
-            counts["Simple"] += 1
-        else:
-            counts["Simple"] += 1
-
+        counts[category] += 1
     return counts
 
 
-def wait_for_booking_calendar(
-    driver: webdriver.Chrome,
-    calendar_date: date,
-) -> None:
-    calendar_url = (
-        f"{URL.rstrip('/')}/creneaux.asp?"
-        f"date_reservation={calendar_date.isoformat()}&token="
-    )
-    driver.get(calendar_url)
-
-    WebDriverWait(driver, 30).until(
-        lambda current_driver: current_driver.execute_script(
-            """
-            return performance.getEntriesByType('resource').some(entry =>
-                entry.name.toLowerCase().includes('/loadcalendrier.asp') &&
-                entry.responseEnd > 0
-            );
-            """
-        )
-    )
-
-    previous_layout = None
-    stable_reads = 0
-
-    def calendar_is_stable(current_driver: webdriver.Chrome) -> bool:
-        nonlocal previous_layout, stable_reads
-        layout = current_driver.execute_script(
-            """
-            const heading = document.querySelector('.fc-toolbar .fc-center h2');
-            const labels = [...document.querySelectorAll('.fc-time-grid .fc-axis')]
-                .map(element => {
-                    const rect = element.getBoundingClientRect();
-                    return {
-                        time: (element.innerText || '').trim(),
-                        y: Math.round(rect.top * 100) / 100
-                    };
-                })
-                .filter(label => /^\\d{1,2}:\\d{2}$/.test(label.time));
-            const events = [...document.querySelectorAll(
-                '.fc-time-grid-event, .fc-timegrid-event'
-            )].map(element => {
-                const rect = element.getBoundingClientRect();
-                return {
-                    top: Math.round(rect.top * 100) / 100,
-                    left: Math.round(rect.left * 100) / 100,
-                    width: Math.round(rect.width * 100) / 100,
-                    height: Math.round(rect.height * 100) / 100
-                };
-            });
-            return {
-                heading: heading ? heading.innerText.trim() : '',
-                labels,
-                events
-            };
-            """
-        )
-
-        heading_tokens = set(re.findall(r"\b[\w]+\b", layout["heading"].lower()))
-        day_is_expected = str(calendar_date.day) in heading_tokens or (
-            calendar_date.day == 1 and "1er" in heading_tokens
-        )
-        if (
-            not layout["heading"]
-            or str(calendar_date.year) not in heading_tokens
-            or not day_is_expected
-            or len(layout["labels"]) < 2
-        ):
-            previous_layout = None
-            stable_reads = 0
-            return False
-
-        if layout == previous_layout:
-            stable_reads += 1
-            return stable_reads >= 2
-
-        previous_layout = layout
-        stable_reads = 0
-        return False
-
-    WebDriverWait(driver, 15, poll_frequency=0.25).until(calendar_is_stable)
-
-
 def main() -> None:
-
-    log_step("Vérification des Variables d'Environnement")
-
-    def mask_secret(val: str) -> str:
-        if not val:
-            return "NON DÉFINI / VIDE"
-        val_clean = val.strip()
-        if len(val_clean) <= 2:
-            return f"'{val_clean[0]}*' (longueur: {len(val)})"
-        return f"'{val_clean[0]}{'*' * (len(val_clean) - 2)}{val_clean[-1]}' (longueur brute: {len(val)}, nettoyée: {len(val_clean)})"
-
-    # print(f"  APP_LOG : {(LOGIN)}")
-    # print(f"  APP_PWD : {(PASSWORD)}")
-
+    log_step("Connexion HTTP LiveExperience")
     if not LOGIN or not PASSWORD:
-        raise ValueError("❌ APP_LOG ou APP_PWD est manquant dans les secrets GitHub !")
+        raise ValueError("APP_LOG ou APP_PWD est manquant dans les secrets GitHub !")
 
-    driver = build_driver()
-    try:
-        log_step("Accès à l'URL LiveXperience")
-        print(f"Naviguer vers : {URL}")
-        driver.get(URL)
-        print(f"📍 URL chargée : {driver.current_url}")
+    today = local_now().date()
+    session = create_authenticated_session(LOGIN.strip(), PASSWORD)
 
-        today = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+    log_step("Loading calendar bookings")
+    calendar_events = fetch_calendar_events_for_session(session, today)
+    slot_counts = count_slots_by_resource_id(calendar_events)
+    played_slots = sum(slot_counts.values())
+    double1_slots = slot_counts["DOUBLE 1"]
+    double2_slots = slot_counts["DOUBLE 2"]
+    simple_slots = slot_counts["Simple"]
 
-        log_step("Connexion au Formulaire")
+    log_step("Loading daily payment totals")
+    daily_payment_rows = parse_payment_totals(
+        fetch_page(session, "/paiements_web.asp")
+    )
+    total_paye = extract_numeric_value(daily_payment_rows[0].replace(" ", ""))
+    total_frais = extract_numeric_value(daily_payment_rows[1].replace(" ", ""))
+    total_club = extract_numeric_value(daily_payment_rows[2].replace(" ", ""))
 
-        # Nettoyage des éventuels espaces/sauts de ligne invisibles dans GitHub Secrets
-        clean_login = LOGIN.strip()
-        clean_pwd = PASSWORD.strip()
+    log_step("Loading monthly payment totals")
+    monthly_payment_rows = parse_payment_totals(
+        fetch_page(session, "/paiements_web_mensuels.asp")
+    )
+    total_paye_mois = extract_numeric_value(monthly_payment_rows[0].replace(" ", ""))
+    total_frais_mois = extract_numeric_value(monthly_payment_rows[1].replace(" ", ""))
+    total_club_mois = extract_numeric_value(monthly_payment_rows[2].replace(" ", ""))
 
-        login_input = WebDriverWait(driver, 15).until(
-            EC.element_to_be_clickable(
-                (
-                    By.CSS_SELECTOR,
-                    "input[name='login'], input[name='mot_de_passe'], input[type='text'], input[type='email']",
-                )
+    log_step("Loading dashboard counters")
+    inscriptions, reservations = parse_dashboard_badges(
+        fetch_page(session, "/dashboard.asp")
+    )
+
+    log_step("Loading cancellations")
+    cancellation_rows = parse_cancellation_rows(
+        fetch_page(
+            session,
+            "/annulations.asp",
+            params={"date_annulation": today.isoformat()},
+        )
+    )
+    cancellation_details: list[str] = []
+    for index, cells in enumerate(cancellation_rows, start=1):
+        if len(cells) < 9:
+            raise RuntimeError(
+                f"Cancellation row {index} is incomplete ({len(cells)} columns)."
             )
-        )
-        login_input.clear()
-        driver.execute_script(
-            "arguments[0].value = arguments[1];", login_input, clean_login
-        )
-        print(f"✅ Identifiant injecté dans le champ (valeur injectée: {clean_login})")
+        detail = f"{cells[1]} | {cells[4]} | {cells[5]} | {cells[6]} | {cells[8]}"
+        cancellation_details.append(detail)
+        print(f"  Cancellation #{index}: {detail}")
 
-        pwd_input = driver.find_element(
-            By.CSS_SELECTOR,
-            "input[name='mot_de_passe'], input[name='password'], input[type='password']",
-        )
-        pwd_input.clear()
-        driver.execute_script(
-            "arguments[0].value = arguments[1];", pwd_input, clean_pwd
-        )
-        print(f"✅ Mot de passe injecté dans le champ (valeur injectée: {clean_pwd})")
+    cancellation_count = len(cancellation_details)
+    stats_row = [
+        local_now().strftime("%Y%m%d"),
+        total_paye,
+        total_frais,
+        total_club,
+        total_paye_mois,
+        total_frais_mois,
+        total_club_mois,
+        inscriptions,
+        reservations,
+        str(played_slots),
+        str(double1_slots),
+        str(double2_slots),
+        str(simple_slots),
+        str(cancellation_count),
+        "\n".join(cancellation_details),
+    ]
 
-        val_login_check = driver.execute_script(
-            "return arguments[0].value;", login_input
-        )
-        val_pwd_check = driver.execute_script("return arguments[0].value;", pwd_input)
-        print(
-            f"🔍 Valeur réelle dans le DOM (Login) : {val_login_check[:2]}*** (Minuscules respectées : {any(c.islower() for c in val_login_check)})"
-        )
-        print(
-            f"🔍 Valeur réelle dans le DOM (PWD)   : {val_pwd_check[:1]}*** (Minuscules respectées : {any(c.islower() for c in val_pwd_check)})"
-        )
+    if not cancellation_details:
+        print("  No cancellations today.")
 
-        # Soumission explicite du formulaire
-        try:
-            form = pwd_input.find_element(By.XPATH, "./ancestor::form")
-            driver.execute_script("arguments[0].submit();", form)
-            print("🚀 Formulaire soumis via JS (form.submit()).")
-        except Exception:
-            pwd_input.send_keys(Keys.RETURN)
-            print("⌨️ Soumission effectuée via la touche ENTRÉE.")
-
-        # Masquage/attente du loader #wait
-        try:
-            print("⏳ Attente de la fin du chargement (#wait)...")
-            WebDriverWait(driver, 15).until(
-                EC.invisibility_of_element_located((By.ID, "wait"))
-            )
-            print("✅ Loader #wait disparu.")
-        except Exception:
-            print(
-                "⚠️ Le spinner #wait ne s'est pas masqué automatiquement. Masquage JS forcé."
-            )
-            driver.execute_script(
-                "var w = document.getElementById('wait'); if(w) w.style.display='none';"
-            )
-
-        print(f"📍 URL après tentative de login : {driver.current_url}")
-
-        log_step("Validation du Dashboard & Navigation 'PAIEMENTS EN LIGNE'")
-        try:
-            menu_link = WebDriverWait(driver, 30).until(
-                EC.presence_of_element_located(
-                    (By.XPATH, "//*[contains(text(), 'PAIEMENTS EN LIGNE')]")
-                )
-            )
-            print("✅ Menu 'PAIEMENTS EN LIGNE' détecté !")
-        except Exception as e:
-            print("❌ Échec de détection du tableau de bord.")
-            capture_debug_artifacts(driver, "login_failed")
-            raise e
-
-        dashboard_url = driver.current_url
-        log_step("Chargement du calendrier des créneaux")
-        wait_for_booking_calendar(driver, local_now().date())
-        slot_counts = count_slots_by_resource_id(driver)
-        played_slots = sum(slot_counts.values())
-        double1_slots = slot_counts["DOUBLE 1"]
-        double2_slots = slot_counts["DOUBLE 2"]
-        simple_slots = slot_counts["Simple"]
-
-        print("📊 Stats Créneaux Joués :")
-        print("  - Total :", played_slots)
-        print("  - DOUBLE 1 :", double1_slots)
-        print("  - DOUBLE 2 :", double2_slots)
-        print("  - Simple :", simple_slots)
-
-        driver.get(dashboard_url)
-        wait_for_element(
-            driver,
-            By.XPATH,
-            "//*[contains(text(), 'PAIEMENTS EN LIGNE')]",
-        )
-
-        log_step("Navigation vers Suivi des Paiements")
-        try:
-            menu_link = find_clickable_link(driver, "PAIEMENTS EN LIGNE")
-            driver.execute_script("arguments[0].click();", menu_link)
-
-            payment_link = find_clickable_link(driver, "suivi des paiements")
-            driver.execute_script("arguments[0].click();", payment_link)
-        except Exception as exc:
-            print(f"❌ Navigation vers paiements impossible : {exc}")
-            capture_debug_artifacts(driver, "nav_payments_failed")
-            raise
-
-        wait_for_element(
-            driver,
-            By.XPATH,
-            "//*[contains(normalize-space(.), 'Liste des paiements web')]",
-        )
-        print("✅ Page 'Liste des paiements web' atteinte.")
-
-        rows = driver.find_elements(By.ID, "tr_encaisse")
-        texts: list[str] = [
-            row.get_attribute("innerText").strip() or row.text.strip()
-            for row in rows
-            if (row.get_attribute("innerText") or row.text or "").strip()
-        ]
-
-        print("📊 Lignes 'Encaisse' Journée :", len(texts))
-        for text in texts:
-            print("  -> " + text)
-
-        total_paye = (
-            extract_numeric_value(texts[0].replace(" ", "")) if len(texts) > 0 else ""
-        )
-        total_frais = (
-            extract_numeric_value(texts[1].replace(" ", "")) if len(texts) > 1 else ""
-        )
-        total_club = (
-            extract_numeric_value(texts[2].replace(" ", "")) if len(texts) > 2 else ""
-        )
-
-        log_step("Récupération du Récapitulatif Mensuel")
-        recap_button = wait_for_interactable(
-            driver,
-            By.XPATH,
-            "//button[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'récap mensuel')]",
-        )
-        recap_button.click()
-
-        wait_for_element(
-            driver,
-            By.XPATH,
-            "//*[contains(normalize-space(.), 'Liste des paiements web')]",
-        )
-
-        rows = driver.find_elements(By.ID, "tr_encaisse")
-        texts = [
-            row.get_attribute("innerText").strip() or row.text.strip()
-            for row in rows
-            if (row.get_attribute("innerText") or row.text or "").strip()
-        ]
-
-        print("📊 Lignes 'Encaisse' Mois :", len(texts))
-        for text in texts:
-            print("  -> " + text)
-
-        total_paye_mois = (
-            extract_numeric_value(texts[0].replace(" ", "")) if len(texts) > 0 else ""
-        )
-        total_frais_mois = (
-            extract_numeric_value(texts[1].replace(" ", "")) if len(texts) > 1 else ""
-        )
-        total_club_mois = (
-            extract_numeric_value(texts[2].replace(" ", "")) if len(texts) > 2 else ""
-        )
-
-        log_step("Récupération des Badges (Inscriptions & Réservations)")
-        try:
-            inscrit_badge = driver.find_element(
-                By.XPATH,
-                "//i[@class='fa fa-user']/following-sibling::span[contains(@class, 'badge-warning')][1]",
-            )
-            inscriptions = inscrit_badge.get_attribute("innerText").strip() or "0"
-        except Exception:
-            inscriptions = "0"
-
-        try:
-            reserved_badge = driver.find_element(
-                By.XPATH,
-                "//i[@class='fa fa-calendar']/following-sibling::span[contains(@class, 'badge-warning')][1]",
-            )
-            reservations = reserved_badge.get_attribute("innerText").strip() or "0"
-        except Exception:
-            reservations = "0"
-
-        print("👤 Inscrits du jour :", inscriptions)
-        print("📅 Créneaux réservés :", reservations)
-
-        log_step("Navigation vers Suivi des Annulations")
-        try:
-            menu_link = find_clickable_link(driver, "RESERVATIONS")
-            driver.execute_script("arguments[0].click();", menu_link)
-
-            payment_link = find_clickable_link(driver, "SUIVI DES ANNULATIONS")
-            driver.execute_script("arguments[0].click();", payment_link)
-        except Exception as exc:
-            print(f"❌ Navigation vers annulations impossible : {exc}")
-            capture_debug_artifacts(driver, "nav_annulations_failed")
-            raise
-
-        wait_for_element(driver, By.XPATH, "//table[contains(@class, 'table-striped')]")
-
-        rows = driver.find_elements(By.CSS_SELECTOR, "table.table-striped tbody tr")
-        cancellation_details: list[str] | None = []
-        for index, row in enumerate(rows, start=1):
-            cells = row.find_elements(By.TAG_NAME, "td")
-            if len(cells) < 8:
-                continue
-
-            cancellation_slot = cells[1].get_attribute("innerText").strip()
-            client = cells[4].get_attribute("innerText").strip()
-            terrain = cells[5].get_attribute("innerText").strip()
-            tarif = cells[6].get_attribute("innerText").strip()
-            moyen_annulation = cells[8].get_attribute("innerText").strip()
-
-            detail = f"{cancellation_slot} | {client} | {terrain} | {tarif} | {moyen_annulation}"
-            cancellation_details.append(detail)
-            print(f"  ❌ Créneau annulé #{index}: {detail}")
-
-        if cancellation_details is None:
-            cancellation_details = []
-
-        cancellation_count = (
-            len(cancellation_details) if cancellation_details is not None else 0
-        )
-
-        stats_row = [
-            str(local_now().strftime("%Y%m%d")),
-            total_paye,
-            total_frais,
-            total_club,
-            total_paye_mois,
-            total_frais_mois,
-            total_club_mois,
-            inscriptions,
-            reservations,
-            str(played_slots),
-            str(double1_slots),
-            str(double2_slots),
-            str(simple_slots),
-            str(cancellation_count),
-            "\n".join(cancellation_details or []),
-        ]
-
-        # --- Check if empty after the loop ---
-        if not cancellation_details:
-            message = " Aucun créneau annulé aujourdhui !"
-            cancellation_details.append(message)
-            print(f"  ℹ️ {message}")
-
-        log_step("Sauvegarde et Génération du Rapport Final")
-        save_to_excel(stats_row)
-        save_to_google_sheet(stats_row)
-        save_daily_stats_html(stats_row)
-        print("🎉 TRAITEMENT TERMINÉ AVEC SUCCÈS !")
-
-    except Exception as global_exc:
-        log_step("ERREUR CRITIQUE DÉTECTÉE")
-        print(f"💥 Exception : {global_exc}")
-        capture_debug_artifacts(driver, "unhandled_exception")
-        raise global_exc
-
-    finally:
-        driver.quit()
-        print("🚪 Navigateur Chrome fermé.")
+    log_step("Saving and generating final report")
+    save_to_excel(stats_row)
+    save_to_google_sheet(stats_row)
+    save_daily_stats_html(stats_row)
+    print("Processing completed successfully.")
 
 
 if __name__ == "__main__":
